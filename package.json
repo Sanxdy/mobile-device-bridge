@@ -1,7 +1,7 @@
 {
   "name": "mobile-device-bridge",
   "productName": "Mobile Device Bridge",
-  "version": "2.1.4",
+  "version": "2.1.5",
   "description": "Desktop viewer for Android logcat and iOS syslog, plus file browsing and device tools",
   "main": "electron/main.cjs",
   "author": "Sanxdy",

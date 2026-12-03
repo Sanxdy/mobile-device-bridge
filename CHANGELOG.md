@@ -6,6 +6,14 @@ Versions follow [Semantic Versioning](https://semver.org/) — MAJOR.MINOR.PATCH
 
 ---
 
+## [2.1.5] — 2026-12-03
+
+### Added
+- A professional README covering positioning, install instructions, platform support, feature walkthrough, quick start, troubleshooting, privacy, and build-from-source steps.
+- `docs/images/` visual set: animated demo, hero banner, Android logcat and file browser, iOS syslog and device drawer, wireless ADB recovery, and all four themes.
+
+---
+
 ## [2.1.4] — 2026-12-03
 
 ### Fixed

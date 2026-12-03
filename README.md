@@ -2,6 +2,10 @@
 
 **Android logcat, iOS syslog, and device files in one desktop window.**
 
+<p align="center">
+  <img src="docs/images/hero-showcase.png" alt="Mobile Device Bridge: device rail, live log stream, and file browser in one window" width="100%">
+</p>
+
 Mobile Device Bridge is a local desktop app for Android and iOS developers. It replaces the usual pile of terminal windows, Finder folders, and browser tabs with a single workspace: live logs on one side, the device's files on the other, and the actions you actually reach for during a debugging session in between.
 
 It runs entirely on your machine. The UI is served from `127.0.0.1`, there is no telemetry, and device data is only written when you choose to save it.
