@@ -1,0 +1,79 @@
+{
+  "name": "mobile-device-bridge",
+  "productName": "Mobile Device Bridge",
+  "version": "2.1.4",
+  "description": "Desktop viewer for Android logcat and iOS syslog, plus file browsing and device tools",
+  "main": "electron/main.cjs",
+  "author": "Sanxdy",
+  "license": "MIT",
+  "private": true,
+  "scripts": {
+    "start": "node server.js",
+    "desktop": "electron .",
+    "check": "node --check server.js && node --check electron/main.cjs && node --check electron/preload.cjs && node --check lib/core.cjs && node --check lib/devices.cjs && node --check lib/android.cjs && node --check lib/ios.cjs && node --check lib/ios-tool.cjs && node --check lib/ios-syslog.cjs && node --check lib/paths.cjs && node --check lib/errors.cjs",
+    "test": "npm run check && node tests/run-all.cjs",
+    "build:mac": "electron-builder --mac --arm64",
+    "build:win": "electron-builder --win --x64"
+  },
+  "devDependencies": {
+    "electron": "44.3.0",
+    "electron-builder": "26.15.3"
+  },
+  "build": {
+    "appId": "com.sanxdy.mobiledevicebridge",
+    "productName": "Mobile Device Bridge",
+    "copyright": "Copyright © 2026 Sanxdy",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "server.js",
+      "lib/**/*",
+      "index.html",
+      "electron/**/*",
+      "build/icon.png",
+      "build/icon.icns",
+      "build/icon.ico",
+      "package.json"
+    ],
+    "mac": {
+      "target": [
+        {
+          "target": "dmg",
+          "arch": ["arm64"]
+        }
+      ],
+      "category": "public.app-category.developer-tools",
+      "icon": "build/icon.icns",
+      "hardenedRuntime": false,
+      "identity": null,
+      "extendInfo": {
+        "NSLocalNetworkUsageDescription": "Mobile Device Bridge talks to your phone over Wi-Fi for adb connect, pairing, and syslog streaming. Without this permission the adb server it starts cannot reach any device on your local network and reports \"No route to host\".",
+        "NSBonjourServices": [
+          "_adb-tls-connect._tcp",
+          "_adb-tls-pairing._tcp"
+        ],
+        "NSAllowsLocalNetworking": true
+      }
+    },
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": ["x64"]
+        }
+      ],
+      "icon": "build/icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "artifactName": "Mobile Device Bridge Setup ${version}.${ext}"
+    },
+    "dmg": {
+      "artifactName": "Mobile-Device-Bridge-${version}-${arch}.${ext}"
+    }
+  }
+}
