@@ -17,6 +17,8 @@ It runs entirely on your machine. The UI is served from `127.0.0.1`, there is no
 
 [Download](#install) · [What it does](#what-it-does) · [See it in action](#see-it-in-action) · [Troubleshooting](#troubleshooting) · [Build from source](#build-from-source)
 
+![Mobile Device Bridge: Android logcat, iOS syslog, and device files in one window](docs/images/hero-showcase.png)
+
 ---
 
 ## See it in action
@@ -24,6 +26,8 @@ It runs entirely on your machine. The UI is served from `127.0.0.1`, there is no
 ![Mobile Device Bridge demo: Android logcat, file browser, and device controls](docs/images/demo.gif)
 
 One window, three columns: devices on the left, the live log stream in the middle, and the file browser on the right. No tabs to chase.
+
+> All screenshots and the demo use simulated data from the app's own mock harness — a Pixel 7 and an iPad 8th Gen. Nothing shown comes from a real device or a personal log.
 
 ---
 
