@@ -17,8 +17,6 @@ It runs entirely on your machine. The UI is served from `127.0.0.1`, there is no
 
 [Download](#install) · [What it does](#what-it-does) · [See it in action](#see-it-in-action) · [Troubleshooting](#troubleshooting) · [Build from source](#build-from-source)
 
-![Mobile Device Bridge: Android logcat, iOS syslog, and device files in one window](docs/images/hero-showcase.png)
-
 ---
 
 ## See it in action
