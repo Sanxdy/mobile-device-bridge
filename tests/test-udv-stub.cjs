@@ -57,6 +57,15 @@ const ANDROID = {
   meta: { serial: 'RF8M91TEST', transport: 'usb' }
 };
 
+// A separately authorised Android that advertises mirror, so mirror checks do not
+// have to change the capabilities of the plain test device.
+const ANDROID_MIRROR = Object.assign({}, ANDROID, {
+  id: 'android:RF8M91MIRROR',
+  name: 'Pixel 7 (mirror)',
+  capabilities: ANDROID.capabilities.concat(['mirror']),
+  meta: { serial: 'RF8M91MIRROR', transport: 'usb' }
+});
+
 const IOS = {
   id: 'ios:00008020-TEST', platform: 'ios', name: 'iPad 8th Gen', model: 'iPad11,6',
   osVersion: '26.7.3', connection: 'wifi', state: 'paired',
@@ -70,8 +79,8 @@ const IOS = {
 function routes() {
   return {
     '/api/health': { ok: true, version: '2.0.0', app: 'mobile-device-bridge' },
-    '/api/devices': { ok: true, devices: [ANDROID, IOS], warnings: [] },
-    '/api/devices/refresh': { ok: true, devices: [ANDROID, IOS], warnings: [] },
+    '/api/devices': { ok: true, devices: [ANDROID, ANDROID_MIRROR, IOS], warnings: [] },
+    '/api/devices/refresh': { ok: true, devices: [ANDROID, ANDROID_MIRROR, IOS], warnings: [] },
     '/api/setup/status': {
       ok: true,
       android: { ready: true, stage: 'ready', source: 'path', version: '35.0.0', path: '/x/adb', error: null, extras: {} },
@@ -121,6 +130,15 @@ function routes() {
 
 function stubScript() {
   const table = routes();
+  // QA: boot the same UI with nothing attached, to test the no-device state.
+  if (process.env.UDV_STUB_EMPTY_DEVICES === '1') {
+    table['/api/devices'] = { ok: true, devices: [], warnings: [] };
+    table['/api/setup/status'] = {
+      ok: true,
+      android: { ready: true, stage: 'ready', source: 'path', version: '35.0.0', path: '/x/adb', error: null, extras: {} },
+      ios: { ready: true, stage: 'ready', source: 'venv', version: '11.67.2', path: '/x/pymd', error: null, extras: {} }
+    };
+  }
   return `
   (function () {
     var TABLE = ${JSON.stringify(table)};
@@ -248,6 +266,34 @@ function stubScript() {
       if (url.indexOf('/api/apps/launch') === 0) return jsonResponse({ ok: true, pid: 42 });
       if (url.indexOf('/api/apps/terminate') === 0) return jsonResponse({ ok: true, pid: 42 });
       if (url === '/api/setup/install') return jsonResponse({ ok: true, started: true, alreadyRunning: false });
+      if (url.indexOf('/api/android/mirror/capability') === 0) {
+        return jsonResponse({ ok: true, supported: true, scrcpyVersion: '5.0.1', serverReady: true });
+      }
+      if (url.indexOf('/api/android/mirror/status') === 0) {
+        return jsonResponse({
+          ok: true,
+          running: !!window.__mockMirrorRunning,
+          width: window.__mockMirrorRunning ? 360 : 0,
+          height: window.__mockMirrorRunning ? 800 : 0,
+          codec: 'avc1.42c029'
+        });
+      }
+      if (url === '/api/android/mirror/start') {
+        window.__mockMirrorRunning = true;
+        return jsonResponse({
+          ok: true,
+          running: true,
+          width: 360,
+          height: 800,
+          codec: 'avc1.42c029',
+          deviceName: 'Pixel 7',
+          wsPath: '/api/android/mirror/ws?deviceId=android%3ARF8M91MIRROR'
+        });
+      }
+      if (url === '/api/android/mirror/stop') {
+        window.__mockMirrorRunning = false;
+        return jsonResponse({ ok: true });
+      }
 
       return jsonResponse({ ok: false, code: 'NOT_FOUND', error: 'stub has no route for ' + url });
     };
@@ -272,6 +318,37 @@ function stubScript() {
     };
     window.__emit = function (type, data) {
       window.__es.forEach(function (es) { if (es.emit) es.emit(type, data); });
+    };
+    window.__wsSent = [];
+    window.__wsSockets = [];
+    window.WebSocket = function (url) {
+      var self = this;
+      this.url = url;
+      this.readyState = 1;
+      this.onmessage = null;
+      this.onclose = null;
+      this.onerror = null;
+      this.send = function (msg) { window.__wsSent.push(msg); };
+      this.close = function () {
+        this.readyState = 3;
+        if (typeof self.onclose === 'function') self.onclose({});
+      };
+      window.__wsSockets.push(this);
+    };
+    // Deliver a binary frame from "the server" to the newest mirror socket.
+    window.__mirrorRecv = function (bytes) {
+      var ws = window.__wsSockets[window.__wsSockets.length - 1];
+      if (!ws || typeof ws.onmessage !== 'function') return false;
+      var buf = new Uint8Array(bytes).buffer;
+      ws.onmessage({ data: buf });
+      return true;
+    };
+    // Simulate the server dropping the mirror socket.
+    window.__mirrorDrop = function () {
+      var ws = window.__wsSockets[window.__wsSockets.length - 1];
+      if (!ws || typeof ws.onclose !== 'function') return false;
+      ws.onclose({});
+      return true;
     };
   })();`;
 }

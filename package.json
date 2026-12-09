@@ -1,7 +1,7 @@
 {
   "name": "mobile-device-bridge",
   "productName": "Mobile Device Bridge",
-  "version": "2.1.5",
+  "version": "2.2.6",
   "description": "Desktop viewer for Android logcat and iOS syslog, plus file browsing and device tools",
   "main": "electron/main.cjs",
   "author": "Sanxdy",
@@ -10,7 +10,7 @@
   "scripts": {
     "start": "node server.js",
     "desktop": "electron .",
-    "check": "node --check server.js && node --check electron/main.cjs && node --check electron/preload.cjs && node --check lib/core.cjs && node --check lib/devices.cjs && node --check lib/android.cjs && node --check lib/ios.cjs && node --check lib/ios-tool.cjs && node --check lib/ios-syslog.cjs && node --check lib/paths.cjs && node --check lib/errors.cjs",
+    "check": "node --check server.js && node --check electron/main.cjs && node --check electron/preload.cjs && node --check lib/core.cjs && node --check lib/devices.cjs && node --check lib/android.cjs && node --check lib/ios.cjs && node --check lib/ios-tool.cjs && node --check lib/ios-syslog.cjs && node --check lib/paths.cjs && node --check lib/errors.cjs && node --check lib/ws.cjs && node --check lib/scrcpy-mirror.cjs",
     "test": "npm run check && node tests/run-all.cjs",
     "build:mac": "electron-builder --mac --arm64",
     "build:win": "electron-builder --win --x64"
@@ -41,7 +41,9 @@
       "target": [
         {
           "target": "dmg",
-          "arch": ["arm64"]
+          "arch": [
+            "arm64"
+          ]
         }
       ],
       "category": "public.app-category.developer-tools",
@@ -61,7 +63,9 @@
       "target": [
         {
           "target": "nsis",
-          "arch": ["x64"]
+          "arch": [
+            "x64"
+          ]
         }
       ],
       "icon": "build/icon.ico"

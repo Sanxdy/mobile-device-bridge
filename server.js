@@ -10,6 +10,7 @@ const core = require('./lib/core.cjs');
 const devices = require('./lib/devices.cjs');
 const android = require('./lib/android.cjs');
 const ios = require('./lib/ios.cjs');
+const ws = require('./lib/ws.cjs');
 const { getPreviewDir } = require('./lib/paths.cjs');
 const { makeError } = require('./lib/errors.cjs');
 
@@ -40,6 +41,7 @@ const mockLogState = {
   startedAt: null,
   buffer: [],
 };
+const mockAndroidMirrors = new Map();
 
 function sendResult(res, result) {
   if (!result || result.ok === false) {
@@ -809,6 +811,70 @@ const server = http.createServer(async (req, res) => {
       return sendResult(res, await ios.action(resolved.deviceId, 'mirror.status'));
     }
 
+    if (req.method === 'GET' && url.pathname === '/api/android/mirror/capability') {
+      const resolved = resolveOrError(res, url.searchParams.get('deviceId'), 'android');
+      if (!resolved) return;
+      if (IS_MOCK && !process.env.SCRCPY_SERVER_BIN) {
+        return core.sendJson(res, 200, {
+          ok: true,
+          supported: true,
+          scrcpyVersion: '5.0.1',
+          serverReady: true,
+          serverSource: 'mock',
+        });
+      }
+      return sendResult(res, await android.action(resolved.deviceId, 'mirror.capability'));
+    }
+
+    if (req.method === 'POST' && url.pathname === '/api/android/mirror/start') {
+      const body = await core.readBody(req);
+      const resolved = resolveOrError(res, body.deviceId, 'android');
+      if (!resolved) return;
+      if (IS_MOCK && !process.env.SCRCPY_SERVER_BIN) {
+        const opts = {
+          maxSize: body.maxSize === undefined ? 1024 : Number(body.maxSize) || 0,
+          bitRate: Number(body.bitRate) || 8000000,
+          maxFps: body.maxFps === undefined ? 60 : Number(body.maxFps) || 0,
+          stayAwake: body.stayAwake !== false,
+          showTouches: Boolean(body.showTouches),
+        };
+        const sess = {
+          ok: true,
+          running: true,
+          width: 360,
+          height: 800,
+          codec: 'avc1.42c029',
+          deviceName: 'Pixel 7',
+          options: opts,
+          wsPath: `/api/android/mirror/ws?deviceId=${encodeURIComponent(resolved.deviceId)}`,
+        };
+        mockAndroidMirrors.set(resolved.deviceId, sess);
+        return core.sendJson(res, 200, sess);
+      }
+      return sendResult(res, await android.action(resolved.deviceId, 'mirror.start', body));
+    }
+
+    if (req.method === 'POST' && url.pathname === '/api/android/mirror/stop') {
+      const body = await core.readBody(req);
+      const resolved = resolveOrError(res, body.deviceId, 'android');
+      if (!resolved) return;
+      if (IS_MOCK && !process.env.SCRCPY_SERVER_BIN) {
+        mockAndroidMirrors.delete(resolved.deviceId);
+        return core.sendJson(res, 200, { ok: true });
+      }
+      return sendResult(res, await android.action(resolved.deviceId, 'mirror.stop'));
+    }
+
+    if (req.method === 'GET' && url.pathname === '/api/android/mirror/status') {
+      const resolved = resolveOrError(res, url.searchParams.get('deviceId'), 'android');
+      if (!resolved) return;
+      if (IS_MOCK && !process.env.SCRCPY_SERVER_BIN) {
+        const sess = mockAndroidMirrors.get(resolved.deviceId);
+        return core.sendJson(res, 200, sess || { ok: true, running: false, width: 0, height: 0, codec: null, deviceName: null, options: null });
+      }
+      return sendResult(res, await android.action(resolved.deviceId, 'mirror.status'));
+    }
+
     return core.sendError(res, 404, 'NOT_FOUND', 'Not found');
   } catch (err) {
     if (err && err.message === 'body too large') {
@@ -824,6 +890,43 @@ const server = http.createServer(async (req, res) => {
 process.on('exit', () => devices.cleanup());
 process.on('SIGINT', () => { devices.cleanup(); sseHub.closeAll(); process.exit(0); });
 process.on('SIGTERM', () => { devices.cleanup(); sseHub.closeAll(); process.exit(0); });
+
+server.on('upgrade', (req, socket, head) => {
+  try {
+    const url = new URL(req.url, 'http://127.0.0.1');
+    if (url.pathname !== '/api/android/mirror/ws') {
+      socket.write('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n');
+      socket.destroy();
+      return;
+    }
+    const resolved = devices.resolveDevice(url.searchParams.get('deviceId'));
+    if (!resolved || resolved.platform !== 'android') {
+      socket.write('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n');
+      socket.destroy();
+      return;
+    }
+    const client = ws.acceptWebSocket(req, socket, head);
+    if (!client) return;
+    if (IS_MOCK && !process.env.SCRCPY_SERVER_BIN) {
+      const sess = mockAndroidMirrors.get(resolved.deviceId);
+      if (!sess) {
+        client.close(1008, 'Mock mirror not running');
+        return;
+      }
+      const metaInfo = Buffer.from(JSON.stringify({ codec: sess.codec, deviceName: sess.deviceName }), 'utf8');
+      const meta = Buffer.allocUnsafe(9 + metaInfo.length);
+      meta[0] = 0x01;
+      meta.writeUInt32BE(sess.width, 1);
+      meta.writeUInt32BE(sess.height, 5);
+      metaInfo.copy(meta, 9);
+      client.sendBinary(meta);
+      return;
+    }
+    android.attachMirrorWebSocket(resolved.deviceId, client);
+  } catch {
+    try { socket.destroy(); } catch { /* ignore */ }
+  }
+});
 
 function listen(port, attemptsLeft) {
   server.once('error', (err) => {

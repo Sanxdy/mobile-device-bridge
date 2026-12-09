@@ -6,6 +6,77 @@ Versions follow [Semantic Versioning](https://semver.org/) — MAJOR.MINOR.PATCH
 
 ---
 
+## [2.2.6] — 2026-12-09
+
+### Fixed
+- **Taps land where you click after resizing the mirror panel in Fit mode.** Fit stretches the canvas element to the panel while the phone image is letterboxed inside it, and the touch math measured the whole element box. As soon as the panel aspect differed from the phone's, every tap drifted towards the image centre. Clicks are now mapped against the drawn phone image, so resizing keeps taps on the same phone pixel.
+- **Clicks on the black letterbox bars do nothing** instead of being clamped to the nearest screen edge, so a stray press beside a narrow phone no longer taps the screen edge.
+
+### Verified
+- New UI checks simulate taps at the top edge, the centre, and the letterbox of a resized Fit panel and assert the exact device coordinates, including the same pixel before and after a resize.
+- Total: Electron UI **223/223**, npm suites **5/5**.
+
+## [2.2.5] — 2026-12-09
+
+### Fixed
+- **The left rail is usable again with no device attached.** The "No device selected" message was a fixed layer stretched over the whole window, sitting on top of the rail, so the Wi-Fi address field, Connect, Pair, Rescan and the ADB recovery buttons could not be clicked exactly when they were needed. The message now lives inside the log stream pane and no longer covers any control.
+- **The Device panel opens with no device** instead of being a disabled button. It shows a short "no device" note with **Rescan devices** and **Connect over Wi-Fi**, which opens the rail form and focuses the address field.
+
+### Verified
+- New UI regression checks hit-test the rail controls with zero devices and assert the empty layer stays inside the stream pane; both fail if the old full-window layer returns.
+- Device-only controls (Apps, Pull, file browsing) still stay disabled without a device.
+
+## [2.2.4] — 2026-12-08
+
+### Fixed
+- **Mirrored sound is back.** The audio stream was handed to the browser with scrcpy's own packet headers still attached: a 4-byte `opus` codec tag, then an 8-byte timestamp and 4-byte length per packet. The Opus decoder rejected every packet, so the mirror was silent even though audio was being captured all along. Audio is now demuxed to bare Opus payloads, the same way video already was.
+- **The `OpusHead` identification packet is used as decoder configuration** instead of being decoded as audio, so the decoder gets the real channel count and sample rate.
+
+### Verified
+- Live end-to-end through the app's own pipeline: **325 packets in, 325 decoded frames, 311,688 samples, 0 errors**, decoder configured as Opus 48 kHz stereo.
+- A regression test now fails if audio packets are ever forwarded with their framing headers.
+
+## [2.2.3] — 2026-12-08
+
+### Fixed
+- **The mirror no longer pretends to run after it dies.** Audio and status notices shared frame type `0x03`, so the audio decoder swallowed the "stopped" notice and the panel stayed frozen on the last picture with Stop still showing. Status now has its own frame type (`0x04`), and an unexpected socket close also returns the panel to Idle instead of leaving a stale frame.
+
+## [2.2.2] — 2026-12-08
+
+### Fixed
+- **The mirror panel now resizes to the phone's resolution.** 1:1 used to enlarge only the canvas inside a fixed-width panel, so the screen was still cut off at the panel edge. The panel itself widens to the stream (measured: 560 px to 1104 px for a 1024 px screen), so nothing is truncated.
+- **The Fit/1:1 panel cap no longer fights the drawer's 92% width limit**, which would have stopped the panel short on narrower windows.
+
+### Added
+- **Always-visible drag handle** on the mirror panel's left edge, with an ew-resize cursor and keyboard support (arrow keys, Shift for bigger steps). The panel width is remembered.
+
+## [2.2.1] — 2026-12-08
+
+### Fixed
+- **Mirror no longer stuck at a small size.** The Mirror panel was a fixed 480 px column, so a 1024 px stream was always shrunk to about 521 px. The panel is now resizable by dragging its edge (380 px to 96% of the window) and the canvas fills it.
+- **Added a 1:1 mode.** "Fit" scales the phone screen to the panel; "1:1" shows the stream at its real pixels and scrolls, so the resolution you pick is the resolution you see. The choice is remembered.
+- **The placeholder text no longer crushes to one character per line** in 1:1 mode.
+
+### Added
+- **Mirrored sound now plays.** Audio-out is captured as Opus and decoded in-app, with a Sound toggle to mute. Devices that cannot capture audio (Android 10 or older) restart video-only instead of failing, and the result says so.
+
+## [2.2.0] — 2026-12-08
+
+### Added
+- **Android screen mirroring inside the app**, powered by scrcpy 5.0.1. A new Mirror drawer shows the phone screen on a canvas in the main window, with tap, swipe, scroll, text entry, Android navigation keys, rotate and power. No separate scrcpy window.
+- Quality (560 / 1024 / native short side) and bitrate (2 / 4 / 8 / 16 Mbps) selectors, plus a live connection status.
+- scrcpy server resolver and downloader pinned to 5.0.1 with SHA-256 verification, sharing the app's existing ADB server so there is only one adb process.
+- Zero-dependency WebSocket server (RFC 6455) for the mirror video and control channel.
+- New `mirror` capability for authorized Android devices, with `POST /api/android/mirror/start`, `/stop`, `GET /api/android/mirror/status`, `/capability`, and a `/api/android/mirror/ws` upgrade route.
+
+### Fixed
+- Mirror processes and their WebSocket clients are cleaned up when the device disconnects, when ADB is killed or restarted, and when the app quits.
+
+### Tests
+- `tests/test-android-mirror.cjs` added; Electron UI suite extended to 204 checks. 5/5 test suites pass.
+
+---
+
 ## [2.1.5] — 2026-12-03
 
 ### Added

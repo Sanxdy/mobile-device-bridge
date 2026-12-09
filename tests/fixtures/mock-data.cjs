@@ -11,7 +11,7 @@ const MOCK_DEVICES = [
     state: 'device',
     capabilities: [
       'logs', 'files', 'files.sdcard', 'files.appPrivate', 'files.pullFolder',
-      'apps', 'apps.install', 'apps.uninstall', 'screenshot', 'device.reboot',
+      'apps', 'apps.install', 'apps.uninstall', 'screenshot', 'mirror', 'device.reboot',
       'adb.restart', 'adb.kill', 'connect.tcp',
     ],
     meta: { serial: 'emulator-5554', transport: 'usb', product: 'panther', device: 'panther' },

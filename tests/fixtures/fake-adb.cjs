@@ -2,6 +2,8 @@
 'use strict';
 
 const fs = require('fs');
+const net = require('net');
+const os = require('os');
 const path = require('path');
 
 const rawArgs = process.argv.slice(2);
@@ -101,6 +103,30 @@ if (cmd === 'tcpip') {
 
 if (cmd === 'disconnect') {
   process.stdout.write('disconnected everything\n');
+  process.exit(0);
+}
+
+if (cmd === 'get-state') {
+  if (scenario === 'unauthorized') fail('error: device unauthorized.', 1);
+  if (scenario === 'offline') fail('error: device offline', 1);
+  if (scenario === 'empty') fail('error: no devices/emulators found', 1);
+  process.stdout.write('device\n');
+  process.exit(0);
+}
+
+if (cmd === 'forward') {
+  const fwdDir = process.env.FAKE_SCRCPY_STATE_DIR || os.tmpdir();
+  if (args[1] === '--remove') {
+    process.exit(0);
+  }
+  const localSpec = args[1] || '';
+  const remoteSpec = args[2] || '';
+  const portM = /^tcp:(\d+)$/.exec(localSpec);
+  const scidM = /scrcpy_([0-9a-fA-F]+)/.exec(remoteSpec);
+  if (portM && scidM) {
+    fs.writeFileSync(path.join(fwdDir, `fake-scrcpy-${scidM[1]}.port`), portM[1]);
+    process.stdout.write(`${portM[1]}\n`);
+  }
   process.exit(0);
 }
 
@@ -249,6 +275,73 @@ if (cmd === 'shell') {
   if (shellCmd.includes("ip -f inet addr show wlan0") || shellCmd.includes("ip route get 1.1.1.1") || shellCmd.includes("getprop dhcp.wlan0.ipaddress")) {
     process.stdout.write('192.168.1.50\n');
     process.exit(0);
+  }
+  if (shellCmd.includes('com.genymobile.scrcpy.Server')) {
+    const scidM = /scid=([0-9a-fA-F]+)/.exec(shellCmd);
+    const scid = scidM ? scidM[1] : '00000000';
+    const fwdDir = process.env.FAKE_SCRCPY_STATE_DIR || os.tmpdir();
+    const portFile = path.join(fwdDir, `fake-scrcpy-${scid}.port`);
+    const port = fs.existsSync(portFile) ? parseInt(fs.readFileSync(portFile, 'utf8').trim(), 10) : 27183;
+    const ctrlLog = process.env.FAKE_SCRCPY_CTRL_LOG || '';
+
+    let connCount = 0;
+    let controlSock = null;
+    const srv = net.createServer((sock) => {
+      connCount++;
+      if (connCount === 1) {
+        // Video socket: dummy byte + 64B name + 4B codec + 12B session + config + keyframe + delta
+        const nameBuf = Buffer.alloc(64);
+        Buffer.from('Pixel 7', 'utf8').copy(nameBuf);
+        const codecBuf = Buffer.from('h264', 'ascii');
+        const sessBuf = Buffer.alloc(12);
+        sessBuf[0] = 0x80;
+        sessBuf.writeUInt32BE(360, 4);
+        sessBuf.writeUInt32BE(800, 8);
+
+        const cfgPayload = Buffer.from('000000016742c0298d6816867f0000000168ce3880', 'hex');
+        const cfgHdr = Buffer.alloc(12);
+        cfgHdr.writeBigUInt64BE(1n << 62n, 0);
+        cfgHdr.writeUInt32BE(cfgPayload.length, 8);
+
+        const keyPayload = Buffer.from('0000000165b80004000011223344', 'hex');
+        const keyHdr = Buffer.alloc(12);
+        keyHdr.writeBigUInt64BE((1n << 61n) | 1000n, 0);
+        keyHdr.writeUInt32BE(keyPayload.length, 8);
+
+        const deltaPayload = Buffer.from('0000000161e00020aabbccdd', 'hex');
+        const deltaHdr = Buffer.alloc(12);
+        deltaHdr.writeBigUInt64BE(17666n, 0);
+        deltaHdr.writeUInt32BE(deltaPayload.length, 8);
+
+        sock.write(Buffer.concat([
+          Buffer.from([0x00]),
+          nameBuf,
+          codecBuf,
+          sessBuf,
+          cfgHdr, cfgPayload,
+          keyHdr, keyPayload,
+          deltaHdr, deltaPayload,
+        ]));
+      } else {
+        controlSock = sock;
+        sock.on('data', (chunk) => {
+          if (ctrlLog) {
+            fs.appendFileSync(ctrlLog, chunk.toString('hex') + '\n');
+          }
+        });
+      }
+    });
+    srv.listen(port, '127.0.0.1', () => {
+      process.stdout.write('[server] INFO: Device: [Google] Pixel 7 (Android 14)\n');
+    });
+    const shutdown = () => {
+      try { if (controlSock) controlSock.destroy(); } catch {}
+      srv.close(() => process.exit(0));
+      setTimeout(() => process.exit(0), 100);
+    };
+    process.on('SIGTERM', shutdown);
+    process.on('SIGINT', shutdown);
+    return;
   }
   if (shellCmd.includes('dd if=') && shellCmd.includes('base64')) {
     const sample = Buffer.from('Fake Android file content for preview\n', 'utf8').toString('base64');

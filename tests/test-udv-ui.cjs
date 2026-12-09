@@ -21,7 +21,7 @@ const ANDROID = {
   osVersion: '14', connection: 'usb', state: 'device',
   capabilities: ['logs', 'files', 'files.sdcard', 'files.appPrivate', 'files.pullFolder',
     'apps', 'apps.install', 'apps.uninstall', 'screenshot', 'device.reboot',
-    'adb.restart', 'adb.kill', 'connect.tcp'],
+    'adb.restart', 'adb.kill', 'connect.tcp', 'mirror'],
   meta: { serial: 'RF8M91TEST', transport: 'usb' }
 };
 
@@ -688,6 +688,243 @@ async function run() {
   check('no Start button when unsupported', mirrorStartHidden === true);
   const mirrorTip = await js(`document.getElementById('mirrorTip').textContent`);
   check('unsupported mirror shows the OS workaround tip', /QuickTime/.test(mirrorTip), mirrorTip);
+
+  // ---- Android embedded mirror (scrcpy) ----------------------------------
+  // Restored after an accidental checkout: these guard the embedded canvas,
+  // control channel, stop path, panel sizing and audio toggle.
+  // Earlier checks leave an iOS device selected; mirror is an Android control.
+  await js(`(function(){
+    var s = document.getElementById('deviceSelect');
+    s.value = 'android:RF8M91MIRROR';
+    s.dispatchEvent(new Event('change'));
+  })()`);
+  await new Promise((r) => setTimeout(r, 1400));
+
+  const andMirrorBtn = await js(`(function(){
+    var b = document.getElementById('btnOpenMirror');
+    return { exists: !!b, hidden: b ? b.hidden : null };
+  })()`);
+  check('Mirror nav button becomes visible when Android device has mirror capability',
+    andMirrorBtn.exists === true && andMirrorBtn.hidden === false, andMirrorBtn);
+
+  // checkMirror() is async; wait for it before clicking through.
+  await new Promise((r) => setTimeout(r, 700));
+  const openState = await js(`(function(){
+    var b = document.getElementById('btnOpenMirror');
+    if (b) b.click();
+    return { hidden: b ? b.hidden : null, disabled: b ? b.disabled : null,
+             deviceVal: document.getElementById('deviceSelect').value,
+             drawerOpen: document.getElementById('drawerMirror').classList.contains('open') };
+  })()`);
+  await new Promise((r) => setTimeout(r, 600));
+  if (process.env.UDV_DEBUG_MIRROR) console.log('  [mirror open state]', JSON.stringify(openState));
+  const drawerOpenForAndroid = await js(`document.getElementById('drawerMirror').classList.contains('open')`);
+  check('Android mirror opens the embedded drawer, not a second window', drawerOpenForAndroid === true);
+
+  await js(`document.getElementById('btnAndroidMirrorStart').click()`);
+  await new Promise((r) => setTimeout(r, 500));
+  const mirrorStarted = await js(`(function(){
+    var c = document.getElementById('mirrorCanvas');
+    return {
+      canvasOn: c.classList.contains('on'),
+      stats: document.getElementById('androidMirrorStats').textContent,
+      stopVisible: !document.getElementById('btnAndroidMirrorStop').hidden,
+      navEnabled: !document.querySelector('#androidMirrorNav button[data-mirror-action="back"]').disabled
+    };
+  })()`);
+  check('Starting Android mirror activates embedded canvas and nav controls',
+    mirrorStarted.canvasOn && /360×800/.test(mirrorStarted.stats) && mirrorStarted.stopVisible && mirrorStarted.navEnabled,
+    mirrorStarted);
+
+  await js(`document.querySelector('#androidMirrorNav button[data-mirror-action="home"]').click()`);
+  const sentHome = await js(`window.__wsSent.some(function(s){ return s.indexOf('"home"') !== -1; })`);
+  check('Mirror navigation button sends control message over WebSocket', sentHome === true);
+
+  // Panel sizing: a fixed 480 px drawer could never show a 1024 px stream.
+  const mirrorSizing = await js(`(function(){
+    var d = document.getElementById('drawerMirror');
+    var st = document.getElementById('androidMirrorStage');
+    var c = document.getElementById('mirrorCanvas');
+    var before = getComputedStyle(d).width;
+    d.style.width = '900px';
+    var widened = getComputedStyle(d).width;
+    d.style.width = '';
+    c.width = 1024; c.height = 576; c.classList.add('on');
+    document.getElementById('btnMirrorActual').click();
+    var actualCssW = Math.round(c.getBoundingClientRect().width);
+    var isActual = st.classList.contains('actual');
+    document.getElementById('btnMirrorFit').click();
+    var fitCssW = Math.round(c.getBoundingClientRect().width);
+    var isFit = st.classList.contains('actual');
+    return { before: before, widened: widened, actualCssW: actualCssW, fitCssW: fitCssW,
+             isActual: isActual, isFit: isFit, resizable: getComputedStyle(d).resize };
+  })()`);
+  check('the mirror panel can be widened beyond a fixed narrow column',
+    mirrorSizing.widened !== mirrorSizing.before && parseFloat(mirrorSizing.widened) > 560, mirrorSizing);
+  check('1:1 shows a 1024 px stream at its real 1024 pixels',
+    mirrorSizing.isActual === true && mirrorSizing.actualCssW === 1024, mirrorSizing);
+
+  // The panel itself must grow to the stream, or 1:1 draws a wide canvas inside a
+  // narrow panel and everything past the panel edge is cut off.
+  const panelFollows = await js(`(function(){
+    var d = document.getElementById('drawerMirror');
+    var c = document.getElementById('mirrorCanvas');
+    c.width = 1024; c.height = 576;
+    document.getElementById('btnMirrorActual').click();
+    var dr = d.getBoundingClientRect();
+    var cr = c.getBoundingClientRect();
+    var res = {
+      panelW: Math.round(dr.width),
+      canvasW: Math.round(cr.width),
+      inside: cr.left >= dr.left - 1 && cr.right <= dr.right + 1
+    };
+    document.getElementById('btnMirrorFit').click();
+    res.fitPanelW = Math.round(d.getBoundingClientRect().width);
+    return res;
+  })()`);
+  check('1:1 widens the panel itself to hold the stream, not just the canvas',
+    panelFollows.panelW >= 1024 && panelFollows.canvasW === 1024, panelFollows);
+  check('the stream is not truncated by the panel edge', panelFollows.inside === true, panelFollows);
+  check('Fit returns the panel to a normal width', panelFollows.fitPanelW < panelFollows.panelW, panelFollows);
+
+  // A visible grab bar, since the native resize grip is hidden under the body.
+  const grip = await js(`(function(){
+    var h = document.getElementById('mirrorResizeHandle');
+    if (!h) return { exists: false };
+    var cs = getComputedStyle(h);
+    var after = getComputedStyle(h, '::after');
+    return { exists: true, cursor: cs.cursor,
+             barOpacity: after.opacity, barBg: after.backgroundColor,
+             labelled: h.getAttribute('aria-label') };
+  })()`);
+  check('the mirror panel has a visible drag handle with a resize cursor',
+    grip.exists === true && grip.cursor === 'ew-resize' && Number(grip.barOpacity) > 0.5, grip);
+  check('Fit scales the same stream down to the panel width',
+    mirrorSizing.isFit === false && mirrorSizing.fitCssW < 1024, mirrorSizing);
+
+  const audioUi = await js(`(function(){
+    var mute = document.getElementById('btnMirrorMute');
+    mute.click();
+    var muted = mute.textContent;
+    mute.click();
+    return { muted: muted, back: mute.textContent };
+  })()`);
+  check('mirror has a sound toggle that reports its state',
+    /Muted/.test(audioUi.muted) && /Sound/.test(audioUi.back), audioUi);
+
+  // Tap mapping in Fit: the canvas element is stretched to the panel while
+  // object-fit keeps the phone letterboxed. Measuring the element box made taps
+  // drift after the panel was resized, so map against the drawn image rect.
+  const tapMapping = await js(`(function(){
+    var enc = new TextEncoder();
+    function meta(w, h) {
+      var json = enc.encode(JSON.stringify({ codec: 'avc1.42c029', deviceName: 'Pixel 7' }));
+      var b = new Uint8Array(9 + json.length);
+      var v = new DataView(b.buffer);
+      b[0] = 0x01; v.setUint32(1, w, false); v.setUint32(5, h, false);
+      b.set(json, 9);
+      return b;
+    }
+    window.__mirrorRecv(meta(1024, 576));
+    var c = document.getElementById('mirrorCanvas');
+    var d = document.getElementById('drawerMirror');
+    d.style.width = '700px';
+    var r = c.getBoundingClientRect();
+    var drawH = 576 * Math.min(r.width / 1024, r.height / 576);
+    var offY = (r.height - drawH) / 2;
+    function downAt(clientX, clientY) {
+      var before = window.__wsSent.length;
+      c.dispatchEvent(new PointerEvent('pointerdown', { bubbles:true, button:0, pointerId:7, clientX:clientX, clientY:clientY }));
+      c.dispatchEvent(new PointerEvent('pointerup', { bubbles:true, button:0, pointerId:7, clientX:clientX, clientY:clientY }));
+      var msgs = window.__wsSent.slice(before).map(function(s){ try { return JSON.parse(s); } catch(e){ return null; } })
+        .filter(function(m){ return m && m.type === 'touch'; });
+      return { sent: msgs.length, touch: msgs[0] || null };
+    }
+    var top = downAt(r.left + r.width/2, r.top + offY + 2);
+    var center = downAt(r.left + r.width/2, r.top + r.height/2);
+    var bar = downAt(r.left + r.width/2, r.top + Math.max(1, offY - 2));
+    d.style.width = '900px';
+    var r2 = c.getBoundingClientRect();
+    var offY2 = (r2.height - 576 * Math.min(r2.width / 1024, r2.height / 576)) / 2;
+    var topAfterResize = downAt(r2.left + r2.width/2, r2.top + offY2 + 2);
+    d.style.width = '';
+    return { rectH: Math.round(r.height), drawH: Math.round(drawH), offY: Math.round(offY),
+             top: top.touch, center: center.touch, barCount: bar.sent, afterResize: topAfterResize.touch };
+  })()`);
+  check('a tap at the top of the drawn phone maps to the top of the screen, not the letterbox',
+    tapMapping.top && Math.abs(tapMapping.top.x - 512) <= 2 && tapMapping.top.y <= 6, tapMapping);
+  check('a tap at the panel centre maps to the screen centre',
+    tapMapping.center && Math.abs(tapMapping.center.x - 512) <= 2 && Math.abs(tapMapping.center.y - 288) <= 2, tapMapping);
+  check('a tap on the Fit letterbox bar sends no touch', tapMapping.barCount === 0, tapMapping);
+  check('resizing the panel in Fit keeps taps on the same phone pixel',
+    tapMapping.afterResize && Math.abs(tapMapping.afterResize.x - tapMapping.top.x) <= 2
+      && Math.abs(tapMapping.afterResize.y - tapMapping.top.y) <= 2, tapMapping);
+
+  // Wire protocol: audio is 0x03, status is 0x04. They once shared 0x03 and
+  // the audio branch swallowed the "stopped" frame, leaving the panel frozen
+  // on the last picture while still claiming to run.
+  const frameProtocol = await js(`(function(){
+    var enc = new TextEncoder();
+    function meta(w, h) {
+      var json = enc.encode(JSON.stringify({ codec: 'avc1.42c029', deviceName: 'Pixel 7' }));
+      var b = new Uint8Array(9 + json.length);
+      var v = new DataView(b.buffer);
+      b[0] = 0x01; v.setUint32(1, w, false); v.setUint32(5, h, false);
+      b.set(json, 9);
+      return b;
+    }
+    function status(obj) {
+      var json = enc.encode(JSON.stringify(obj));
+      var b = new Uint8Array(1 + json.length);
+      b[0] = 0x04; b.set(json, 1);
+      return b;
+    }
+    window.__mirrorRecv(meta(1024, 576));
+    var afterMeta = document.getElementById('androidMirrorStats').textContent;
+    window.__mirrorRecv(new Uint8Array([0x03, 0xde, 0xad, 0xbe, 0xef]));
+    var afterAudio = document.getElementById('androidMirrorStats').textContent;
+    var stillRunning = !document.getElementById('btnAndroidMirrorStop').hidden;
+    window.__mirrorRecv(status({ type: 'stopped', reason: 'scrcpy-server exited (1)' }));
+    return {
+      afterMeta: afterMeta, afterAudio: afterAudio, stillRunning: stillRunning,
+      afterStop: document.getElementById('androidMirrorStats').textContent,
+      canvasOn: document.getElementById('mirrorCanvas').classList.contains('on')
+    };
+  })()`);
+  check('a 0x04 status frame ends the run instead of decoding as audio',
+    /Idle/i.test(frameProtocol.afterStop) && frameProtocol.canvasOn === false, frameProtocol);
+  check('audio frames (0x03) are not mistaken for a stop', frameProtocol.stillRunning === true, frameProtocol);
+  check('a decoded stream reports its real resolution', /1024×576/.test(frameProtocol.afterMeta), frameProtocol);
+
+  // A socket drop without a status frame must also leave the running state.
+  await js(`document.getElementById('btnAndroidMirrorStart').click()`);
+  await new Promise((r) => setTimeout(r, 500));
+  const dropUi = await js(`(function(){
+    window.__mirrorDrop();
+    return { stats: document.getElementById('androidMirrorStats').textContent,
+             canvasOn: document.getElementById('mirrorCanvas').classList.contains('on'),
+             stopHidden: document.getElementById('btnAndroidMirrorStop').hidden,
+             reason: document.getElementById('mirrorReason').textContent };
+  })()`);
+  check('losing the socket unexpectedly returns the panel to Idle',
+    /Idle/i.test(dropUi.stats) && dropUi.canvasOn === false && dropUi.stopHidden === true, dropUi);
+
+  await js(`document.getElementById('btnAndroidMirrorStop').click()`);
+  await new Promise((r) => setTimeout(r, 400));
+  const mirrorStopped = await js(`(function(){
+    var c = document.getElementById('mirrorCanvas');
+    return { canvasOn: c.classList.contains('on'), stats: document.getElementById('androidMirrorStats').textContent };
+  })()`);
+  check('Stopping Android mirror hides canvas and returns to Idle',
+    mirrorStopped.canvasOn === false && /Idle/i.test(mirrorStopped.stats), mirrorStopped);
+
+  // Put the iOS device back: the following checks are iOS-specific.
+  await js(`(function(){
+    var s = document.getElementById('deviceSelect');
+    s.value = 'ios:00008020-TEST';
+    s.dispatchEvent(new Event('change'));
+  })()`);
+  await new Promise((r) => setTimeout(r, 900));
 
   const forbidden = await js(`(function(){
     var t = document.body.innerHTML;
@@ -1382,7 +1619,8 @@ async function run() {
   const warnText = await js(`document.getElementById('warnRow').textContent`);
   check('warning names the missing toolchain', /toolchain not installed/i.test(warnText), warnText);
   // With no tab bar, the equivalent guard is the drawer buttons plus the
-  // no-device overlay: nothing device-specific should be reachable.
+  // no-device overlay: the Device panel must stay openable (it carries the
+  // no-device actions), while device-only navigation stays locked.
   const guards = await js(`(function(){
     return {
       openDevice: document.getElementById('btnOpenDevice').disabled,
@@ -1391,9 +1629,50 @@ async function run() {
       pull: document.getElementById('btnPull').disabled
     };
   })()`);
+  check('the Device panel stays openable without a device',
+    guards.openDevice === false, guards);
   check('device-only controls are disabled without a device',
-    guards.openDevice === true && guards.openApps === true && guards.pull === true, guards);
+    guards.openApps === true && guards.pull === true, guards);
   check('the no-device overlay is shown', guards.overlay === true, guards);
+
+  // Regression: the empty state must never cover the rail again. Every control
+  // that fixes the no-device state has to win the hit test at its own centre.
+  const hitTest = await js(`(function(){
+    function hit(id){
+      var el = document.getElementById(id);
+      var r = el.getBoundingClientRect();
+      var top = document.elementFromPoint(r.left + r.width/2, r.top + r.height/2);
+      return { id: id, blocked: !el.contains(top) && top !== el, top: top ? (top.id || top.className || top.tagName) : null };
+    }
+    return [hit('railHost'), hit('btnRailConnect'), hit('btnPair'),
+            hit('btnRefreshDevices'), hit('btnAdbRestart'), hit('btnOpenDevice')];
+  })()`);
+  check('rail controls are clickable with no device attached',
+    hitTest.every((h) => h.blocked === false), hitTest);
+
+  const emptyBounds = await js(`(function(){
+    var wrap = document.getElementById('pane-logs-stream').getBoundingClientRect();
+    var box = document.getElementById('noDeviceState').getBoundingClientRect();
+    return { left: box.left, right: box.right, paneLeft: wrap.left, paneRight: wrap.right,
+             refreshWorks: document.getElementById('btnEmptyRefresh').getBoundingClientRect().width > 0 };
+  })()`);
+  check('the no-device layer is confined to the stream pane',
+    emptyBounds.left >= emptyBounds.paneLeft - 1 && emptyBounds.right <= emptyBounds.paneRight + 1,
+    emptyBounds);
+
+  // Open the Device panel without a device: it must say so and offer actions.
+  const panelNoDevice = await js(`(function(){
+    document.getElementById('btnOpenDevice').click();
+    return {
+      open: document.getElementById('drawerDevice').classList.contains('open'),
+      cardVisible: !document.getElementById('cardNoDevice').hidden,
+      rescan: !!document.getElementById('btnNoDeviceRescan')
+    };
+  })()`);
+  check('the Device panel opens and explains the empty state',
+    panelNoDevice.open === true && panelNoDevice.cardVisible === true
+      && panelNoDevice.rescan === true, panelNoDevice);
+  await js(`document.getElementById('btnDrawerDeviceClose').click()`);
 
   // No stale state: a disconnected device's files must not stay on screen.
   const staleClear = await js(`(function(){

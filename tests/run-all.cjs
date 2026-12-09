@@ -10,6 +10,7 @@ const testsDir = path.join(__dirname);
 const allTests = [
   'test-devices-merge.cjs',
   'test-android-routes.cjs',
+  'test-android-mirror.cjs',
   'test-ios-routes.cjs',
   'test-frontend-lifecycle.cjs',
 ];
